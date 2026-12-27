@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>メトロノーム</title>
+<style>
+:root{color-scheme:dark;--bg:#111718;--panel:#1b2424;--ink:#f3f5f1;--muted:#a6b8b4;--accent:#b1e89b;--edge:#3a4a47;--shadow:#0c111080}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg)}
+body{display:grid;place-items:center;min-height:100dvh;padding:max(20px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+main{width:min(100%,430px);padding:28px 24px;background:var(--panel);border:1px solid var(--edge);border-radius:20px;box-shadow:0 16px 45px var(--shadow)}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:32px}
+h1{font-size:1.1rem;letter-spacing:.03em;margin:0;font-weight:650}
+.badge{font-size:.72rem;letter-spacing:.12em;color:var(--muted);border:1px solid var(--edge);border-radius:9px;padding:6px 9px}
+.tempo{text-align:center}
+.tempo-label{font-size:.85rem;color:var(--muted);letter-spacing:.14em}
+.value{display:flex;align-items:baseline;justify-content:center;gap:9px;margin:14px 0}
+#bpm{width:3ch;font:650 clamp(3.8rem,18vw,5.6rem)/1 system-ui,sans-serif;text-align:center;color:var(--ink);font-variant-numeric:tabular-nums;letter-spacing:-.04em;appearance:textfield;-moz-appearance:textfield;background:transparent;border:0;padding:4px;border-radius:6px}
+#bpm::-webkit-inner-spin-button,#bpm::-webkit-outer-spin-button{appearance:none;margin:0}
+.unit{color:var(--muted);font-size:1rem}
+.adjust{display:grid;grid-template-columns:52px 1fr 52px;align-items:center;gap:12px;margin-top:16px}
+button{font:inherit;color:inherit;border:1px solid var(--edge);background:transparent;border-radius:10px;cursor:pointer;touch-action:manipulation;min-height:48px}
+.adjust button{font-size:1.7rem;font-weight:500}
+.adjust button:disabled{opacity:.35;cursor:default}
+button:not(:disabled):active{transform:translateY(1px)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
+input[type=range]{width:100%;margin:0;accent-color:var(--accent);height:40px;cursor:pointer}
+.bounds{display:flex;justify-content:space-between;margin:3px 64px 0;color:var(--muted);font-size:.7rem}
+.beat-area{border-top:1px solid var(--edge);margin-top:32px;padding-top:26px;text-align:center}
+.beat-title{font-size:.85rem;color:var(--muted)}
+.beats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:15px 0 26px}
+.beat{display:grid;place-items:center;height:58px;border:1px solid var(--edge);border-radius:12px;background:#151e1e;color:var(--muted);font-weight:650;font-variant-numeric:tabular-nums}
+.beat[data-accent=true]{border-color:#78956e}
+.beat.active{background:var(--accent);color:#152117;border-color:var(--accent);outline:1px solid var(--accent);outline-offset:3px}
+#toggle{width:100%;min-height:62px;background:var(--accent);border:1px solid var(--accent);color:#112017;font-weight:750;font-size:1.1rem;letter-spacing:.04em}
+#toggle[data-state=playing],#toggle[data-state=starting]{background:transparent;color:var(--accent)}
+#status{color:var(--muted);font-size:.84rem;min-height:1.5em;margin:13px 0 0;text-align:center}
+.hint{color:var(--muted);font-size:.72rem;line-height:1.6;text-align:center;margin:12px 0 0}
+@media(max-width:360px){main{padding:22px 17px}.adjust{gap:6px}.beats{gap:8px}header{margin-bottom:24px}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>メトロノーム</h1><span class="badge">4/4</span></header>
+<section class="tempo" aria-label="テンポ">
+<label class="tempo-label" for="bpm">TEMPO</label>
+<div class="value"><input type="number" id="bpm" min="30" max="300" value="80" step="1" inputmode="numeric" aria-label="BPM" autocomplete="off"><span class="unit">BPM</span></div>
+<div class="adjust">
+<button id="slower" type="button" aria-label="テンポを1下げる">−</button>
+<input type="range" id="range" min="30" max="300" step="1" value="80" aria-label="テンポ調整">
+<button id="faster" type="button" aria-label="テンポを1上げる">＋</button>
+</div>
+<div class="bounds" aria-hidden="true"><span>30</span><span>300</span></div>
+</section>
+<section class="beat-area" aria-label="拍">
+<div class="beat-title">4拍子・1拍目にアクセント</div>
+<div class="beats" role="img" aria-label="4拍のインジケーター">
+<span class="beat" data-accent="true" aria-hidden="true">1</span><span class="beat" aria-hidden="true">2</span><span class="beat" aria-hidden="true">3</span><span class="beat" aria-hidden="true">4</span>
+</div>
+<button id="toggle" type="button" data-state="stopped" aria-pressed="false">▶ 開始</button>
+<p id="status" role="status" aria-live="polite">停止中</p>
+<p class="hint">PC：Space で開始／停止、← → でBPM調整<br>画面を離れると安全のため自動停止します。</p>
+</section>
+</main>
+<script>
+"use strict";
+(() => {
+  const MIN = 30, MAX = 300, INTERVAL = 25, AHEAD = 0.12;
+  const bpm = document.getElementById("bpm");
+  const range = document.getElementById("range");
+  const slower = document.getElementById("slower");
+  const faster = document.getElementById("faster");
+  const toggle = document.getElementById("toggle");
+  const status = document.getElementById("status");
+  const beatEls = [...document.querySelectorAll(".beat")];
+  let tempo = 80, context = null, mainGain = null, state = "stopped", generation = 0;
+  let timer = null, frame = null, upcoming = [], voices = new Set(), nextTime = 0, beat = 0;
+  function commitTempo(value) {
+    const n = Number(value);
+    if (value !== "" && Number.isFinite(n)) tempo = Math.max(MIN, Math.min(MAX, Math.round(n)));
+    bpm.value = range.value = String(tempo);
+    slower.disabled = tempo === MIN;
+    faster.disabled = tempo === MAX;
+  }
+  function renderState(message) {
+    toggle.dataset.state = state;
+    toggle.textContent = state === "stopped" ? "▶ 開始" : "■ 停止";
+    toggle.setAttribute("aria-pressed", state === "stopped" ? "false" : "true");
+    status.textContent = message;
+  }
+  function cancelVoices() {
+    // Silence even previously scheduled nodes immediately; disconnect them independently.
+    if (mainGain && context) {
+      const now = context.currentTime;
+      mainGain.gain.cancelScheduledValues(now);
+      mainGain.gain.setValueAtTime(0, now);
+      mainGain.disconnect();
+    }
+    for (const voice of voices) {
+      try { voice.stop(); } catch (_) { /* already stopped */ }
+      try { voice.disconnect(); } catch (_) { /* already disconnected */ }
+    }
+    voices.clear();
+    mainGain = null;
+  }
+  function stop(message = "停止中") {
+    ++generation;
+    state = "stopped";
+    clearInterval(timer);
+    cancelAnimationFrame(frame);
+    timer = frame = null;
+    cancelVoices();
+    upcoming = [];
+    beatEls.forEach(el => el.classList.remove("active"));
+    renderState(message);
+  }
+  function clickAt(time, number) {
+    // A short synthesized click, not a prerecorded song or external audio.
+    const osc = context.createOscillator();
+    const shape = context.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(number === 0 ? 1350 : 920, time);
+    shape.gain.setValueAtTime(0, time);
+    shape.gain.linearRampToValueAtTime(number === 0 ? .20 : .12, time + .003);
+    shape.gain.exponentialRampToValueAtTime(.0001, time + .035);
+    osc.connect(shape);
+    shape.connect(mainGain);
+    voices.add(osc);
+    osc.onended = () => {
+      voices.delete(osc);
+      osc.disconnect();
+      shape.disconnect();
+    };
+    osc.start(time);
+    osc.stop(time + .045);
+    upcoming.push({time, number});
+  }
+  function schedule() {
+    if (state !== "playing" || !context) return;
+    if (context.state !== "running") {
+      stop("音声が中断されました。もう一度開始してください。");
+      return;
+    }
+    const current = context.currentTime;
+    // Never burst a backlog if the tab was stalled, hidden, or suspended.
+    if (nextTime < current) {
+      const period = 60 / tempo;
+      const missed = Math.ceil((current + .015 - nextTime) / period);
+      nextTime += missed * period;
+      beat = (beat + missed) % 4;
+    }
+    while (nextTime < current + AHEAD) {
+      clickAt(nextTime, beat);
+      beat = (beat + 1) % 4;
+      nextTime += 60 / tempo;
+    }
+  }
+  function animate() {
+    if (state !== "playing") return;
+    while (upcoming.length && upcoming[0].time <= context.currentTime) {
+      const item = upcoming.shift();
+      beatEls.forEach((el, index) => el.classList.toggle("active", index === item.number));
+    }
+    frame = requestAnimationFrame(animate);
+  }
+  async function start() {
+    if (state !== "stopped") return;
+    const token = ++generation;
+    state = "starting";
+    renderState("音声を準備中…");
+    try {
+      const Audio = window.AudioContext || window.webkitAudioContext;
+      if (!Audio) throw new Error("Web Audio API unavailable");
+      if (!context || context.state === "closed") context = new Audio();
+      if (context.state !== "running") await context.resume();
+      if (token !== generation || state !== "starting") return;
+      if (context.state !== "running") throw new Error("audio resume failed");
+      mainGain = context.createGain();
+      mainGain.gain.value = .8;
+      mainGain.connect(context.destination);
+      upcoming = [];
+      beat = 0;
+      nextTime = context.currentTime + .065;
+      state = "playing";
+      renderState("再生中");
+      schedule();
+      timer = setInterval(schedule, INTERVAL);
+      frame = requestAnimationFrame(animate);
+    } catch (_) {
+      if (token === generation) stop("開始できませんでした。音声設定を確認してください。");
+    }
+  }
+  function togglePlay() {
+    commitTempo(bpm.value);
+    if (state === "stopped") void start(); else stop();
+  }
+  range.addEventListener("input", () => commitTempo(range.value));
+  bpm.addEventListener("change", () => commitTempo(bpm.value));
+  bpm.addEventListener("blur", () => commitTempo(bpm.value));
+  bpm.addEventListener("keydown", e => { if (e.key === "Enter") {commitTempo(bpm.value); bpm.blur();} });
+  slower.addEventListener("click", () => commitTempo(tempo - 1));
+  faster.addEventListener("click", () => commitTempo(tempo + 1));
+  toggle.addEventListener("click", togglePlay);
+  document.addEventListener("keydown", e => {
+    if (e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.("input,button,textarea,select,[contenteditable]")) return;
+    if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault(); commitTempo(tempo + (e.key === "ArrowRight" ? 1 : -1));
+    }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && state !== "stopped") stop("停止中（画面を離れたため）");
+  });
+  window.addEventListener("pagehide", () => stop());
+  commitTempo(80);
+})();
+</script>
+</body>
+</html>
