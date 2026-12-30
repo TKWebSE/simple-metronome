@@ -12,7 +12,7 @@ function env({reject=false,delay=false}={}){
  Element.prototype.closest=function(){return null};
  Element.prototype.blur=function(){this.handlers.blur?.({target:this})};
  Element.prototype.emit=function(n,args={}){this.handlers[n]?.({target:this,preventDefault(){},...args})};
- ["bpm","range","slower","faster","toggle","status"].forEach(x=>elements[x]=new Element(x==="bpm"||x==="range"?"80":""));
+ ["bpm","range","slower","faster","toggle","status","sound"].forEach(x=>elements[x]=new Element(x==="bpm"||x==="range"?"80":""));
  const document={hidden:false,getElementById:n=>elements[n],querySelectorAll:()=>beats,addEventListener:(n,f)=>listeners[n]=f};
  class Param{
   constructor(){this.value=1;this.events=[]}
@@ -45,6 +45,9 @@ function env({reject=false,delay=false}={}){
  set(a.bpm,"");assert.equal(a.bpm.value,"30");
  set(a.range,"120","input");assert.equal(a.bpm.value,"120");
  a.toggle.emit("click");await new Promise(setImmediate);assert.equal(a.toggle.dataset.state,"playing");
+ assert.equal(e.gains[0].gain.value,0);
+ a.sound.emit("click");assert.equal(e.gains[0].gain.value,.8);
+ a.sound.emit("click");assert.equal(e.gains[0].gain.value,0);
  assert.equal(n.length,1);assert.equal(n[0].frequency.value,1350);
  assert.equal(n[0].when,.065);assert.equal(n[0].stopCalls[0],.11);
  e.advance(.065);assert.ok(e.beats[0].classes.has("active"));
