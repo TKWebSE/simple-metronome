@@ -38,11 +38,17 @@ input[type=range]{width:100%;margin:0;accent-color:var(--accent);height:40px;cur
 #status{color:var(--muted);font-size:.84rem;min-height:1.5em;margin:13px 0 0;text-align:center}
 .hint{color:var(--muted);font-size:.72rem;line-height:1.6;text-align:center;margin:12px 0 0}
 @media(max-width:360px){main{padding:22px 17px}.adjust{gap:6px}.beats{gap:8px}header{margin-bottom:24px}}
+#sound{font-size:.82rem;font-weight:600;color:var(--muted);padding:0 12px}
+#sound[aria-pressed="true"]{color:var(--accent);border-color:var(--accent)}
+header{gap:8px;flex-wrap:wrap;margin-bottom:18px}
+header h1{flex:1;font-size:1rem}
+@media(max-width:360px){.badge{display:none}}
+@media(max-height:720px){main{padding-block:14px}.beat-area{margin-top:18px}.value{margin:5px 0}}
 </style>
 </head>
 <body>
 <main>
-<header><h1>メトロノーム</h1><span class="badge">4/4</span></header>
+<header><h1>メトロノーム</h1><span class="badge">4/4</span><button type="button" id="sound" aria-pressed="false">音 OFF</button></header>
 <section class="tempo" aria-label="テンポ">
 <label class="tempo-label" for="bpm">TEMPO</label>
 <div class="value"><input type="number" id="bpm" min="30" max="300" value="80" step="1" inputmode="numeric" aria-label="BPM" autocomplete="off"><span class="unit">BPM</span></div>
@@ -60,7 +66,7 @@ input[type=range]{width:100%;margin:0;accent-color:var(--accent);height:40px;cur
 </div>
 <button id="toggle" type="button" data-state="stopped" aria-pressed="false">▶ 開始</button>
 <p id="status" role="status" aria-live="polite">停止中</p>
-<p class="hint">PC：Space で開始／停止、← → でBPM調整<br>画面を離れると安全のため自動停止します。</p>
+<p class="hint">音をオンにするとクリックが鳴ります。<br>画面を離れると安全のため自動停止します。</p>
 </section>
 </main>
 <script>
@@ -72,6 +78,15 @@ input[type=range]{width:100%;margin:0;accent-color:var(--accent);height:40px;cur
   const slower = document.getElementById("slower");
   const faster = document.getElementById("faster");
   const toggle = document.getElementById("toggle");
+  const sound = document.getElementById("sound");
+  let audible = false;
+  function setSound(enabled) {
+    audible = enabled;
+    sound.setAttribute("aria-pressed", String(enabled));
+    sound.textContent = enabled ? "音 ON" : "音 OFF";
+    if (mainGain) mainGain.gain.setValueAtTime(enabled ? .8 : 0, context.currentTime);
+  }
+  sound.addEventListener("click", () => setSound(!audible));
   const status = document.getElementById("status");
   const beatEls = [...document.querySelectorAll(".beat")];
   let tempo = 80, context = null, mainGain = null, state = "stopped", generation = 0;
@@ -177,7 +192,7 @@ input[type=range]{width:100%;margin:0;accent-color:var(--accent);height:40px;cur
       if (token !== generation || state !== "starting") return;
       if (context.state !== "running") throw new Error("audio resume failed");
       mainGain = context.createGain();
-      mainGain.gain.value = .8;
+      mainGain.gain.value = audible ? .8 : 0;
       mainGain.connect(context.destination);
       upcoming = [];
       beat = 0;
@@ -209,10 +224,15 @@ input[type=range]{width:100%;margin:0;accent-color:var(--accent);height:40px;cur
       e.preventDefault(); commitTempo(tempo + (e.key === "ArrowRight" ? 1 : -1));
     }
   });
+  function interrupt() {
+    setSound(false);
+    if (state !== "stopped") stop("停止中（画面を離れたため）");
+  }
+  window.addEventListener("metronomepause", interrupt);
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden && state !== "stopped") stop("停止中（画面を離れたため）");
+    if (document.hidden) interrupt();
   });
-  window.addEventListener("pagehide", () => stop());
+  window.addEventListener("pagehide", interrupt);
   commitTempo(80);
 })();
 </script>

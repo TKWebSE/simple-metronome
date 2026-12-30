@@ -1,0 +1,111 @@
+name: Simple Metronome trial
+on:
+  pull_request:
+    paths: ['android/**', '.github/workflows/android-trial.yml', 'index.html']
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/build-tools/35.0.0" >> "$GITHUB_PATH"
+      - run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          bash android/build-trial.sh
+          # Synthetic negative control only. Never a production pin or approval.
+          echo '{"trialPackage":"io.github.tkwebse.simplemetronome.trial","releasePackage":"io.github.tkwebse.simplemetronome","releaseCertificate":"0000000000000000000000000000000000000000000000000000000000000000"}' > "$RUNNER_TEMP/test-identity.json"
+      - uses: TKWebSE/DeployDock@80aa01557404ed36aa1b9f9cdba100a32f72efd3
+        with:
+          apk: SimpleMetronome-0.1.0-trial.apk
+          channel: trial
+          variant: trialDebug
+          identity: ${{ runner.temp }}/test-identity.json
+          output: ${{ runner.temp }}/trial-evidence.json
+      - name: Validate trial record
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          r = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / 'trial-evidence.json').read_bytes())
+          data = pathlib.Path("SimpleMetronome-0.1.0-trial.apk").read_bytes()
+          assert r["commit"] == os.environ["GITHUB_SHA"]
+          assert r["channel"] == "trial" and r["debuggable"] is True
+          assert r["versionCode"] == 1 and r["versionName"] == "0.1.0-trial"
+          assert r["size"] == len(data) and r["sha256"] == hashlib.sha256(data).hexdigest()
+          print(json.dumps(r))
+          PY
+      - name: Test on disposable Android 15 emulator
+        timeout-minutes: 10
+        run: |
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          runner=()
+          if ! test -w /dev/kvm; then runner=(sudo -n runuser -u "$USER" -g "$(stat -c %G /dev/kvm)" -- env "ANDROID_HOME=$ANDROID_HOME" "ANDROID_SDK_ROOT=$ANDROID_HOME" "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" "HOME=$HOME" "PATH=$PATH"); fi
+          sdkmanager "emulator" "system-images;android-35;google_apis;x86_64"
+          echo no | avdmanager create avd -d pixel_4 -n trial -k "system-images;android-35;google_apis;x86_64"
+          test -f "$ANDROID_AVD_HOME/trial.ini"
+          "${runner[@]}" "$ANDROID_HOME/emulator/emulator" -avd trial -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > /tmp/avd.log 2>&1 &
+          pid=$!
+          trap 'tail -60 /tmp/avd.log' ERR
+          adb start-server
+          for attempt in {1..60}; do
+            kill -0 "$pid"
+            if adb get-state 2>/dev/null | grep -q device; then break; fi
+            sleep 2
+          done
+          timeout 30 adb wait-for-device
+          until [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do sleep 3; done
+          adb shell input keyevent 82
+          adb install SimpleMetronome-0.1.0-trial.apk
+          adb shell am start -W -n io.github.tkwebse.simplemetronome.trial/.MainActivity
+          python3 android/trial-smoke.py
+          adb emu kill
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && hashFiles('home.png') != ''
+        with:
+          name: trial-screens
+          path: |
+            home.png
+            playing.png
+            returned.png
+          retention-days: 1
+      - name: Seal pilot delivery to the one-time recipient
+        run: |
+          cat > "$RUNNER_TEMP/recipient.pem" <<'EOF'
+          -----BEGIN CERTIFICATE-----
+          MIIEEDCCAnigAwIBAgITLpFeSf62robRPZ7JEsOKzysaGTANBgkqhkiG9w0BAQsF
+          ADAYMRYwFAYDVQQDDA1UcmlhbFRyYW5zZmVyMB4XDTI2MTIzMDA3Mjc0NloXDTI3
+          MDEwMTA3Mjc0NlowGDEWMBQGA1UEAwwNVHJpYWxUcmFuc2ZlcjCCAaIwDQYJKoZI
+          hvcNAQEBBQADggGPADCCAYoCggGBAK+kQU41q2vRfTXuAibZ6Fvc/MKF5LWSwhRE
+          m+k4dDoBzoLKppOIuLuoIBRtJuKrxB7vIzcm2k+yvc3ZiEz03+fCvf5yMHkVdKz6
+          3dDu59OI8TW5RobqnC9nyxubezqn2vgNSgN7Me+gw5WMbE5k/65+eRPtuQ4xttJ8
+          6KBqdmTUPsfSDYFArMukBjLuFZtmNVAh/RmyW9qoUWg+SoIjor4UVZUE9vLJvB2V
+          0KwId/2m3u/YdAAEnqgnqc7sB5LIcW4VbGElQNTClwdlZl0PbS7hp4teTNyg4Eai
+          XUi2oW0YkFVbPPk5/XKg9MdEKTUi8B3qiGP0VUErWTxVVLM8P1Wdm8yUFjgwBiiz
+          74VdOIwo6mhrLooGosl0FuuLQqxYObJLezcYOKHfgWE/cusmiM6RvNKkXvHze5MW
+          Zsy50QtoNRY8ySXRvMfsIjgNy5WPV2kMQtDILXEMW84VJMfuTOLJPzrKln9AsGf6
+          5Rv/9D12vyG6T40deZxFDvkd1vpomwIDAQABo1MwUTAdBgNVHQ4EFgQUqTbBhwgm
+          9iA946tuhvft8rmhZYcwHwYDVR0jBBgwFoAUqTbBhwgm9iA946tuhvft8rmhZYcw
+          DwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAm+CkU6w2oQfGtHlx
+          05Ks1H7ZNCCpw78MoGNlf4SmzKhWOSq8w02co3d3HiZUrelAXLccIweuD1aynFqa
+          sy6IR2E+dx7o7oc0FH2x2xuexnJzfveFMZ/tf76ss360He3gY6SHf2x9bmW/BfFF
+          /cZb73wZ17nX3p1KsW3vx8f89EZ7L1NFpsrg/pDahiOx6etMVb0V0a1+m+AFRsgK
+          Yzvm+bRQPhdjmFH932kTd/ZCGvfLslyWrgZnnlwR95ST0ELhcL05LMJMWXvsmsMI
+          me/nkktR40sTORBPq5IR77oitkTm2wC8Z7oNPWLS6DISDGNqrltuD8FJeaw3Q//0
+          JBn7lUxyeIAYz3PX1bTNyQeTPIOKJeaGH+VZP/4yr7n18mAFZ/VIbBsCAzarwruI
+          h5p6BWUbA1iSuSITOmQDMGQH6NoDeyaTxr7wCsjVtmsYfK3HEnQ35hOafpupX20G
+          +e0ws3jyXXJjsHnLYsC2HMowfj51Xa9KM8st8vKLZn5PRiKq
+          -----END CERTIFICATE-----
+          EOF
+          openssl cms -encrypt -binary -aes256 -in SimpleMetronome-0.1.0-trial.apk -outform DER -out trial.cms "$RUNNER_TEMP/recipient.pem"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sealed-trial
+          path: trial.cms
+          retention-days: 1
